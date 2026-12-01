@@ -392,6 +392,10 @@
             d09 = buildHaskell {year = "2025"; day = "09";};
             d10 = buildHaskell {year = "2025"; day = "10"; bin = [pkgs.z3_4_12];};
             d11 = buildHaskell {year = "2025"; day = "11";};
+            d12 = buildHaskell {year = "2025"; day = "12";};
+          };
+          y2026 = {
+            d01 = buildHaskell {year = "2026"; day = "01";};
           };
         };
 
