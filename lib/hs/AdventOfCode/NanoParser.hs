@@ -2,6 +2,7 @@
 module AdventOfCode.NanoParser
     ( Parser
 
+    , end
     , anyChar
     , satisfy
     , satisfyMaybe
@@ -35,12 +36,12 @@ import           Data.Foldable       (toList)
 import           Data.Functor        (($>))
 import           Data.List           (foldl', intercalate)
 import           Data.List.NonEmpty  (NonEmpty (..))
-import           Data.Maybe          (fromMaybe)
+import           Data.Maybe          (fromMaybe, listToMaybe)
 import qualified System.IO           as IO
 
 data ParseResult t a
     = ParseSuccess !a !Int [t]
-    | ParseError [(Int, String)]
+    | ParseError [(Int, String, Maybe t)]
     deriving (Functor, Show)
 
 newtype Parser t a = Parser (Int -> [t] -> ParseResult t a)
@@ -66,10 +67,15 @@ instance Alternative (Parser t) where
                 success@(ParseSuccess _ _ _) -> success
                 ParseError errs2             -> ParseError (errs1 ++ errs2))
 
+end :: Parser t ()
+end = Parser $ \i ts -> case ts of
+    []    -> ParseSuccess () i []
+    t : _ -> ParseError [(i, "end", Just t)]
+
 satisfyMaybe :: String -> (t -> Maybe a) -> Parser t a
 satisfyMaybe descr p = Parser (\i ts -> case ts of
     (t : ts') | Just x <- p t -> ParseSuccess x (i + 1) ts'
-    _                         -> ParseError [(i, descr)])
+    _                         -> ParseError [(i, descr, listToMaybe ts)])
 
 satisfy :: String -> (t -> Bool) -> Parser t t
 satisfy descr p = satisfyMaybe descr (\t -> if p t then Just t else Nothing)
@@ -128,13 +134,13 @@ decimal = read . toList <$> many1 digit
 signedDecimal :: Parser Char Int
 signedDecimal = fmap (fromMaybe id) (optional (char '-' $> negate)) <*> decimal
 
-runParser :: Parser t a -> [t] -> Either String a
+runParser :: Show t => Parser t a -> [t] -> Either String a
 runParser (Parser g) ts = case g 0 ts of
     ParseSuccess x _ _ -> Right x
-    ParseError errs    -> Left $ "Expecting " ++ intercalate " OR "
-        [ err ++ " at position " ++ show i
-        | (i, err) <- errs
-        ]
+    ParseError errs    -> Left $ intercalate " OR " $ do
+        (i, err, got) <- errs
+        pure $ "Expecting " ++ err ++ " at position " ++ show i ++
+            (case got of Just g -> " but got " ++ show g; Nothing -> "")
 
 hRunParser :: IO.Handle -> Parser Char a -> IO a
 hRunParser h p = IO.hGetContents h >>= either fail pure . runParser p
