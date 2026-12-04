@@ -135,7 +135,7 @@ signedDecimal :: Parser Char Int
 signedDecimal = fmap (fromMaybe id) (optional (char '-' $> negate)) <*> decimal
 
 runParser :: Show t => Parser t a -> [t] -> Either String a
-runParser (Parser g) ts = case g 0 ts of
+runParser (Parser f) ts = case f 0 ts of
     ParseSuccess x _ _ -> Right x
     ParseError errs    -> Left $ intercalate " OR " $ do
         (i, err, got) <- errs
