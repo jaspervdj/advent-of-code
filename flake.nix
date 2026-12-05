@@ -399,6 +399,7 @@
             d02 = buildHaskell {year = "2026"; day = "02";};
             d03 = buildHaskell {year = "2026"; day = "03";};
             d04 = buildHaskell {year = "2026"; day = "04";};
+            d05 = buildHaskell {year = "2026"; day = "05";};
           };
         };
 
