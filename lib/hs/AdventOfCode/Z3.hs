@@ -1,6 +1,6 @@
-{-# LANGUAGE DataKinds    #-}
+{-# LANGUAGE DataKinds         #-}
 {-# LANGUAGE OverloadedStrings #-}
-{-# LANGUAGE TypeFamilies #-}
+{-# LANGUAGE TypeFamilies      #-}
 module AdventOfCode.Z3
     ( Sort (..)
     , Var
@@ -51,16 +51,18 @@ module AdventOfCode.Z3
 
     , render
     , run
+    , run2
     ) where
 
 import           Data.Proxy       (Proxy (..))
-import           Prelude          hiding (div, (*), (+), (-), (/), (==), (>=), not)
-import Data.String (IsString (..))
+import           Data.String      (IsString (..))
+import           GHC.Natural      (Natural)
+import           GHC.TypeLits     (KnownNat, natVal)
+import           Prelude          hiding (div, not, (*), (+), (-), (/), (==),
+                                   (>=))
 import           System.Directory (getTemporaryDirectory)
 import           System.FilePath  ((<.>), (</>))
 import           System.Process   (readProcess)
-import GHC.Natural (Natural)
-import GHC.TypeLits (KnownNat, natVal)
 
 data Sort
     = BitVecSort Natural
@@ -84,6 +86,7 @@ instance IsArith 'IntSort
 instance IsArith 'RealSort
 
 newtype Var (s :: Sort) = Var {unVar :: String}
+    deriving (Eq, Ord)
 
 instance IsString (Var s) where
     fromString = mkVar
@@ -227,3 +230,12 @@ run name z3 = do
     writeFile tmpPath $ render z3
     output <- readProcess "z3" [tmpPath] ""
     pure . last $ lines output
+
+-- TODO: Cleanup
+run2 :: String -> Program -> IO [String]
+run2 name z3 = do
+    tmpDir <- getTemporaryDirectory
+    let tmpPath = tmpDir </> name <.> ".z3"
+    writeFile tmpPath $ render z3
+    output <- readProcess "z3" [tmpPath] ""
+    pure $ reverse $ lines output
