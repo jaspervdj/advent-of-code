@@ -23,18 +23,18 @@ upperBound f = case f 0 of
         mid = (lo + hi) `div` 2
 
 -- | Find the first value for which the supplied value returns a 'Just'.
-lowerBound :: (Int -> Maybe a) -> Maybe a
+lowerBound :: Integral n => (n -> Maybe a) -> a
 lowerBound f = case f 0 of
-    Just x  -> Just x
+    Just x  -> x
     Nothing -> findUpper 1
   where
     findUpper hi = case f hi of
-        Nothing -> findUpper (hi * 2)
-        Just _  -> bisect 0 hi
+        Nothing        -> findUpper (hi * 2)
+        Just hiWitness -> bisect 0 hi hiWitness
 
-    bisect lo hi
-        | lo + 1 >= hi      = f hi
-        | isNothing (f mid) = bisect mid hi
-        | otherwise         = bisect lo mid
+    bisect lo hi hiWitness
+        | lo + 1 >= hi             = hiWitness
+        | Just midWitness <- f mid = bisect lo mid midWitness
+        | otherwise                = bisect mid hi hiWitness
       where
         mid = (lo + hi) `div` 2
