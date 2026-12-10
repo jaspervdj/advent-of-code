@@ -32,8 +32,9 @@ main = do
     (replacements, start) <- parseInput IO.stdin
     print $ length $ L.nub $ single replacements start
     let placements = map swap replacements
-    print . maybe 0 fst $ AStar.astar
-        (map ((,) 1) . single placements)
-        (succ . length)
-        start
-        "e"
+    print . maybe 0 fst $ AStar.astar AStar.Options
+        { AStar.neighbours = map ((,) 1) . single placements
+        , AStar.estimate   = succ . length
+        , AStar.start      = start
+        , AStar.goal       = "e"
+        }

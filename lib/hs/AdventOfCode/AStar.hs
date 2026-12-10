@@ -1,5 +1,7 @@
+{-# LANGUAGE RecordWildCards #-}
 module AdventOfCode.AStar
-    ( astar
+    ( Options (..)
+    , astar
     ) where
 
 import qualified AdventOfCode.PriorityQueue as PQ
@@ -7,14 +9,15 @@ import           Control.Monad              (guard)
 import qualified Data.List                  as L
 import qualified Data.Map                   as Map
 
-astar
-    :: Ord v
-    => (v -> [(Int, v)])  -- ^ Neighbours
-    -> (v -> Int)         -- ^ Estimate to goal
-    -> v                  -- ^ Start
-    -> v                  -- ^ Goal
-    -> Maybe (Int, [v])   -- ^ Distance, path.
-astar neighbours estimate start goal =
+data Options v = Options
+    { neighbours :: !(v -> [(Int, v)])
+    , estimate   :: !(v -> Int)
+    , start      :: !v
+    , goal       :: !v
+    }
+
+astar :: Ord v => Options v -> Maybe (Int, [v])
+astar Options {..} =
     go (PQ.singleton (estimate start) (start, [])) (Map.singleton start 0)
   where
     go fringe0 gscore = case PQ.pop fringe0 of

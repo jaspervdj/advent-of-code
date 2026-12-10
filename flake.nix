@@ -404,6 +404,7 @@
             d07 = buildHaskell {year = "2026"; day = "07"; bin = [pkgs.z3_4_12];};
             d08 = buildHaskell {year = "2026"; day = "08";};
             d09 = buildHaskell {year = "2026"; day = "09";};
+            d10 = buildHaskell {year = "2026"; day = "10";};
           };
         };
 
