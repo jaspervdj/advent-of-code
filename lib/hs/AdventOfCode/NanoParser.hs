@@ -131,7 +131,7 @@ horizontalSpaces = void . many $ satisfy "horizontal whitespace" $ \c ->
 decimal :: (Integral a, Read a) => Parser Char a
 decimal = read . toList <$> many1 digit
 
-signedDecimal :: Parser Char Int
+signedDecimal :: (Integral a, Read a) => Parser Char a
 signedDecimal = fmap (fromMaybe id) (optional (char '-' $> negate)) <*> decimal
 
 runParser :: Show t => Parser t a -> [t] -> Either String a
