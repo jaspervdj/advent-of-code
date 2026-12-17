@@ -1,60 +1,87 @@
 import           AdventOfCode.Main       (pureMain)
 import qualified AdventOfCode.NanoParser as NP
 import           Control.Applicative     (many, optional, (<|>))
-import           Data.List               (foldl')
-import qualified Data.Set                as S
-import           Debug.Trace             (trace)
+import           Data.List               (foldl', sortOn)
+import           Data.Maybe              (maybeToList)
 
-data Instruction
-    = Increment Integer (Maybe Conditional)
-    | Decrement Integer (Maybe Conditional)
-    deriving (Show)
+data Instruction a = Instruction (Operation a) (Maybe (Conditional a))
+data Operation   a = Increment a | Decrement a deriving (Show)
+data Conditional a = LessThan a | GreaterThan a deriving (Show)
 
-data Conditional
-    = LessThan Integer
-    | GreaterThan Integer
-    deriving (Show)
-
-parseInstructions :: NP.Parser Char [Instruction]
+parseInstructions :: NP.Parser Char [Instruction Integer]
 parseInstructions = many $ parseInstruction <* NP.newline
   where
     parseInstruction = (NP.string "acc = " *>) $
-        (Increment
-            <$> (NP.string "acc + " *> NP.signedDecimal)
-            <*> optional parseConditional) <|>
-        (Decrement
-            <$> (NP.signedDecimal <* NP.spaces <* NP.string "- acc")
-            <*> optional parseConditional)
+        Instruction <$> parseOperation <*> optional parseConditional
+
+    parseOperation =
+        (Increment <$> (NP.string "acc + " *> NP.signedDecimal)) <|>
+        (Decrement <$> (NP.signedDecimal <* NP.spaces <* NP.string "- acc"))
 
     parseConditional = (NP.string " if acc " *>) $
         (LessThan <$> (NP.char '<' *> NP.spaces *> NP.signedDecimal)) <|>
         (GreaterThan <$> (NP.char '>' *> NP.spaces *> NP.signedDecimal))
 
-run :: Integer -> [Instruction] -> Integer
-run = foldl' $ \acc instruction -> case instruction of
-    Increment x c -> conditional acc c (acc + x)
-    Decrement x c -> conditional acc c (x - acc)
-  where
-    conditional _   Nothing                k = k
-    conditional acc (Just (LessThan x))    k = if acc < x then k else acc
-    conditional acc (Just (GreaterThan x)) k = if acc > x then k else acc
+run :: Integral a => a -> [Instruction a] -> a
+run = foldl' $ \acc (Instruction operation conditional) ->
+    let next = case operation of
+            Increment x -> acc + x
+            Decrement x -> x - acc in
+    case conditional of
+        Nothing                -> next
+        (Just (LessThan x))    -> if acc < x then next else acc
+        (Just (GreaterThan x)) -> if acc > x then next else acc
 
-backtrack :: Integer -> [Instruction] -> S.Set Integer
+data Range a = Range {rLow :: !a, rHigh :: !a} deriving (Show)
+
+rangeSize :: Integral a => Range a -> a
+rangeSize (Range lo hi) = hi - lo + 1
+
+-- | Splits a range into (sat, unsat) based on a conditional.
+splitRange
+    :: Integral a => Maybe (Conditional a) -> Range a
+    -> (Maybe (Range a), Maybe (Range a))
+splitRange Nothing range = (Just range, Nothing)
+splitRange (Just (LessThan x)) (Range lo hi)
+    | hi < x    = (Just (Range lo hi), Nothing)
+    | lo >= x   = (Nothing, Just (Range lo hi))
+    | otherwise = (Just (Range lo (x - 1)), Just (Range x hi))
+splitRange (Just (GreaterThan x)) (Range lo hi)
+    | lo > x    = (Just (Range lo hi), Nothing)
+    | hi <= x   = (Nothing, Just (Range lo hi))
+    | otherwise = (Just (Range (x + 1) hi), Just (Range lo x))
+
+newtype Ranges a = Ranges {rangesToList :: [Range a]} deriving (Show)
+
+rangesSize :: Integral a => Ranges a -> a
+rangesSize = sum . map rangeSize . rangesToList
+
+toRanges :: Integral a => [Range a] -> Ranges a
+toRanges = Ranges . merge . sortOn rLow
+  where
+    merge [] = []
+    merge [Range lo hi] = [Range lo hi]
+    merge (Range lo0 hi0 : Range lo1 hi1 : t)
+        | hi0 + 1 < lo1 = Range lo0 hi0 : merge (Range lo1 hi1 : t)
+        | otherwise     = merge $ Range lo0 (max hi0 hi1) : t
+
+backtrack :: Integral a => a -> [Instruction a] -> Ranges a
 backtrack z instructions = foldl'
-    (\accs instr ->
-        trace ("at instruction " ++ show instr ++ ", options: " ++ show accs) $
-        S.fromList $ concatMap (step instr) $ S.toList accs)
-    (S.singleton z)
+    (\accs instr -> toRanges $ concatMap (revStep instr) $ rangesToList accs)
+    (toRanges [Range z z])
     (reverse instructions)
   where
-    step (Increment x c) acc = conditional acc c $ acc - x
-    step (Decrement x c) acc = conditional acc c $ negate acc + x
-
-    conditional acc Nothing                p = [p]
-    conditional acc (Just (LessThan x))    p = [acc | acc >= x] ++ [p | p < x]
-    conditional acc (Just (GreaterThan x)) p = [acc | acc <= x] ++ [p | p > x]
+    revStep (Instruction operation conditional) next@(Range lo hi) =
+        let prev = case operation of
+                Increment x -> Range (lo - x) (hi - x)
+                Decrement x -> Range (negate hi + x) (negate lo + x) in
+        maybeToList (fst (splitRange conditional prev)) ++
+        maybeToList (snd (splitRange conditional next))
 
 main :: IO ()
 main = pureMain $ \str -> do
     instructions <- NP.runParser (parseInstructions) str
-    pure (pure (run 2026 instructions), pure (S.size (backtrack 2026 instructions)))
+    pure
+        ( pure (run 2026 instructions)
+        , pure (rangesSize (backtrack 2026 instructions))
+        )
