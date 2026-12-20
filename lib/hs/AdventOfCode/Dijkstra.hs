@@ -22,34 +22,34 @@ data Find v
     | FindOne (v -> Bool)
     | NoFind
 
-data Options v = Options
-    { neighbours :: !(v -> [(Int, v)])
+data Options n v = Options
+    { neighbours :: !(v -> [(n, v)])
     , start      :: !(S.Set v)
     , find       :: !(Find v)
     }
 
-defaultOptions :: Options v
+defaultOptions :: Options n v
 defaultOptions = Options
     { neighbours = const []
     , start      = S.empty
     , find       = NoFind
     }
 
-data Result v = Result
-    { goal :: Maybe (Int, S.Set v)
-    , back :: Map.Map v (Int, S.Set v)
+data Result n v = Result
+    { goal :: Maybe (n, S.Set v)
+    , back :: Map.Map v (n, S.Set v)
     }
 
-dijkstra :: forall v. Ord v => Options v -> Result v
+dijkstra :: forall n v. (Integral n, Ord v) => Options n v -> Result n v
 dijkstra opts = go
     (PQ.fromList [(0, (v, Nothing)) | v <- toList $ start opts])
     Nothing
     (Map.fromList [(v, (0, S.empty)) | v <- toList $ start opts])
   where
-    go  :: PQ.PriorityQueue Int (v, Maybe v)
-        -> Maybe (Int, S.Set v)
-        -> Map.Map v (Int, S.Set v)
-        -> Result v
+    go  :: PQ.PriorityQueue n (v, Maybe v)
+        -> Maybe (n, S.Set v)
+        -> Map.Map v (n, S.Set v)
+        -> Result n v
     go fringe0 mbBest0 bt0 = case PQ.pop fringe0 of
         _ | Just _ <- mbBest0, FindOne _ <- find opts -> Result mbBest0 bt0
         Nothing -> Result mbBest0 bt0
@@ -96,16 +96,16 @@ dijkstra opts = go
         FindOne p -> p node
         NoFind    -> False
 
-    lowest :: (Int, S.Set v) -> (Int, S.Set v) -> (Int, S.Set v)
+    lowest :: (n, S.Set v) -> (n, S.Set v) -> (n, S.Set v)
     lowest (c1, p1) (c2, p2)
             | c1 < c2   = (c1, p1)
             | c1 > c2   = (c2, p2)
             | otherwise = (c1, p1 <> p2)
 
-distances :: Result v -> Map.Map v Int
+distances :: Result n v -> Map.Map v n
 distances = fmap fst . back
 
-backtrack :: forall v. Ord v => v -> Result v -> [v]
+backtrack :: forall n v. Ord v => v -> Result n v -> [v]
 backtrack end (Result _ b) = go [end] end
   where
     go :: [v] -> v -> [v]
