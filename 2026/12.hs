@@ -1,18 +1,18 @@
 {-# LANGUAGE DataKinds           #-}
 {-# LANGUAGE GADTs               #-}
 {-# LANGUAGE ScopedTypeVariables #-}
-import qualified AdventOfCode.Bfs        as Bfs
-import qualified AdventOfCode.Dijkstra   as Dijkstra
-import qualified AdventOfCode.Grid       as G
-import           AdventOfCode.Main       (pureMain)
-import qualified AdventOfCode.NanoParser as NP
+import qualified AdventOfCode.Bfs          as Bfs
+import qualified AdventOfCode.Dijkstra     as Dijkstra
+import qualified AdventOfCode.Grid.Bounded as G
+import           AdventOfCode.Main         (pureMain)
+import qualified AdventOfCode.NanoParser   as NP
 import           AdventOfCode.V2
-import qualified AdventOfCode.V2.Box     as Box
-import           Control.Applicative     (many)
-import           Control.Monad           (guard)
-import qualified Data.Map                as M
-import           Data.Maybe              (fromMaybe, listToMaybe, maybeToList)
-import qualified Data.Set                as S
+import           Control.Applicative       (many)
+import           Control.Monad             (guard)
+import           Data.Foldable             (toList)
+import qualified Data.Map                  as M
+import           Data.Maybe                (fromMaybe, listToMaybe, maybeToList)
+import qualified Data.Set                  as S
 
 type RoomID = Char
 data Tile   = Wall | Empty deriving (Show)
@@ -27,39 +27,45 @@ parseRooms = M.fromList . map (\r@(Room c _ _) -> (c, r)) <$> many parseRoom
         <*> grid NP.alphaNum
         <*> (fmap tile <$> grid (NP.satisfy "tile" (`elem` "#.")))
 
-    grid c = G.fromString . unlines <$> many (many c <* NP.newline) <* NP.spaces
+    grid c = either error id . G.fromString . unlines . fmap toList <$>
+        many (NP.many1 c <* NP.newline) <* NP.spaces
     tile c = case c of
         '#' -> Wall
         '.' -> Empty
         _   -> error $ "unknown tile: " ++ show c
 
 roomSize :: Room -> Int
-roomSize (Room _ _ recursive) = maybe 0 Box.width $ G.box recursive
+roomSize (Room _ _ recursive) = G.gridWidth recursive
+
+roomEdges :: Room -> [V2 Int]
+roomEdges (Room _ mundane _) =
+    [V2 x 0 | x <- [0 .. s - 1]] ++ [V2 x       (s - 1) | x <- [0 .. s - 1]] ++
+    [V2 0 y | y <- [0 .. s - 1]] ++ [V2 (s - 1) y       | y <- [0 .. s - 1]]
+  where
+    s = G.gridWidth mundane
 
 data N = S N | Z deriving (Show)
 
-data RecIdx (n :: N) where
-    MundaneIdx   :: V2 Int             -> RecIdx 'Z
-    RecursiveIdx :: V2 Int -> RecIdx n -> RecIdx ('S n)
+data SN (n :: N) where
+    SS :: SN n -> SN ('S n)
+    SZ :: SN 'Z
 
-instance Show (RecIdx n) where
-    show (MundaneIdx p)     = "MundaneIdx " ++ show p
-    show (RecursiveIdx p r) = "RecursiveIdx " ++ show p ++ " (" ++ show r ++ ")"
+data Idx (n :: N) where
+    MundaneIdx   :: V2 Int -> Idx 'Z
+    RecursiveIdx :: V2 Int -> Idx n -> Idx ('S n)
 
-recIdxToList :: RecIdx n -> [V2 Int]
-recIdxToList (MundaneIdx p)     = [p]
-recIdxToList (RecursiveIdx p r) = p : recIdxToList r
+idxToList :: Idx n -> [V2 Int]
+idxToList (MundaneIdx p)     = [p]
+idxToList (RecursiveIdx p r) = p : idxToList r
 
-instance Eq (RecIdx n) where
-    p == q = recIdxToList p == recIdxToList q
+instance Eq (Idx n)   where p == q = idxToList p == idxToList q
+instance Ord (Idx n)  where compare p q = compare (idxToList p) (idxToList q)
+instance Show (Idx n) where show = show . idxToList
 
-instance Ord (RecIdx n) where
-    compare p q = compare (recIdxToList p) (recIdxToList q)
-
-moveRecIdx :: Int -> G.Dir -> RecIdx n -> (Bool, RecIdx n)
-moveRecIdx size dir = go
+moveIdx :: Int -> G.Dir -> Idx n -> (Bool, Idx n)
+moveIdx size dir = go
   where
-    go :: RecIdx m -> (Bool, RecIdx m)
+    go :: Idx m -> (Bool, Idx m)
     go (MundaneIdx p) = MundaneIdx <$> step p
     go (RecursiveIdx p0 r0)
         | carry = (\p1 -> RecursiveIdx p1 r1) <$> step p0
@@ -73,120 +79,91 @@ moveRecIdx size dir = go
         G.L -> if x > 0 then (False, V2 (x - 1) y) else (True, V2 (size - 1) y)
         G.R -> if x + 1 < size then (False, V2 (x + 1) y) else (True, V2 0 y)
 
-type EntranceToExit n = M.Map (RecIdx n) [(Int, RecIdx n, G.Dir)]
+type EntranceToExit n = M.Map (Idx n) [(Integer, Idx n, G.Dir)]
 
 mundaneDistances :: Room -> EntranceToExit 'Z
-mundaneDistances (Room _ _ mundane) = M.fromList $ do
+mundaneDistances room@(Room _ _ mundane) = M.fromList $ do
     entrance <- entrances
     let exits = do
             (p, d) <- M.toList $ Bfs.distances $ Bfs.bfs Bfs.defaultOptions
                 { Bfs.start = S.singleton entrance
                 , Bfs.neighbours = \p -> do
                     q <- G.neighbours p
-                    Empty <- maybeToList $ M.lookup q mundane
+                    Empty <- maybeToList $ G.lookup q mundane
                     pure q
                 }
             guard $ p /= entrance
             dir <- [minBound .. maxBound]
-            guard $ fst $ moveRecIdx size dir (MundaneIdx p)
-            pure (d, MundaneIdx p, dir)
+            guard $ fst $ moveIdx size dir (MundaneIdx p)
+            pure (fromIntegral d, MundaneIdx p, dir)
     pure (MundaneIdx entrance, exits)
   where
-    size = maybe 0 Box.width $ G.box mundane
+    size = G.gridWidth mundane
 
     entrances = do
-        Box.Box (V2 x0 y0) (V2 x1 y1) <- maybeToList $ G.box mundane
-        p <- [V2 x y0 | x <- [x0 .. x1]] ++ [V2 x y1 | x <- [x0 .. x1]] ++
-            [V2 x0 y | y <- [y0 .. y1]] ++ [V2 x1 y | y <- [y0 .. y1]]
-        Empty <- maybeToList $ M.lookup p mundane
+        p <- roomEdges room
+        Empty <- maybeToList $ G.lookup p mundane
         _ <- maybeToList $ entranceToExit p
         pure p
 
     entranceToExit p = listToMaybe $ do
         q <- G.neighbours p
-        guard $ not $ q `M.member` mundane
+        guard $ not $ q `G.member` mundane
         pure q
 
 recursiveDistances
     :: forall n. (RoomID -> EntranceToExit n) -> Room -> EntranceToExit ('S n)
-recursiveDistances lower (Room _ recursive _) = M.fromList $ do
+recursiveDistances lower room@(Room _ recursive _) = M.fromList $ do
     entrance <- entrances
-    let exits :: [(Int, RecIdx ('S n), G.Dir)]
+    let exits :: [(Integer, Idx ('S n), G.Dir)]
         exits = do
             (p, d) <- M.toList $ Dijkstra.distances $ Dijkstra.dijkstra Dijkstra.defaultOptions
                 { Dijkstra.start = S.singleton entrance
                 , Dijkstra.neighbours = \(RecursiveIdx p r) -> do
-                    roomID <- maybeToList $ M.lookup p recursive
+                    roomID <- maybeToList $ G.lookup p recursive
                     roomExits <- maybeToList $ M.lookup r (lower roomID)
                     (d, roomExit, dir) <- roomExits
-                    let (carry, q) = moveRecIdx size dir (RecursiveIdx p roomExit)
+                    let (carry, q) = moveIdx size dir (RecursiveIdx p roomExit)
                     pure $ if carry
                         then (d, RecursiveIdx p roomExit)
                         else (d + 1, q)
                 }
             guard $ p /= entrance
             dir <- [minBound .. maxBound]
-            guard $ fst $ moveRecIdx size dir p
+            guard $ fst $ moveIdx size dir p
             pure (d, p, dir)
     guard $ not $ null exits
     pure (entrance, exits)
   where
-    size = maybe 0 Box.width $ G.box recursive
+    size = roomSize room
 
-    entrances :: [RecIdx ('S n)]
+    entrances :: [Idx ('S n)]
     entrances = do
-        (roomPos, r) <- M.toList recursive
-        entrance <- M.keys $ lower r  -- Can be faster, we are filtering out a lot
+        roomPos <- roomEdges room
+        r <- maybeToList $ G.lookup roomPos recursive
+        entrance <- M.keys $ lower r
         let p = RecursiveIdx roomPos entrance
         dir <- [minBound .. maxBound]
-        guard $ fst $ moveRecIdx size dir p
+        guard $ fst $ moveIdx size dir p
         pure p
+
+expandedDistances :: Rooms -> SN n -> M.Map RoomID (EntranceToExit n)
+expandedDistances rooms SZ     = mundaneDistances <$> rooms
+expandedDistances rooms (SS n) =
+    let lower = expandedDistances rooms n in
+    recursiveDistances (\r -> fromMaybe M.empty (M.lookup r lower)) <$> rooms
 
 main :: IO ()
 main = pureMain $ \str -> do
     rooms <- NP.runParser parseRooms str
-    let room = rooms M.! 'T'
-        size = roomSize room
-    -- traceM (show room)
-    -- traceM (show (mundaneDistances2 room))
-    -- traceM (show (recursiveDistances2 lower room))
-    let distances0 = fmap mundaneDistances rooms
-        distances1 = fmap
-            (recursiveDistances (\r -> fromMaybe M.empty (M.lookup r distances0)))
-            rooms
-        distances2 = fmap
-            (recursiveDistances (\r -> fromMaybe M.empty (M.lookup r distances1)))
-            rooms
-        distances3 = fmap
-            (recursiveDistances (\r -> fromMaybe M.empty (M.lookup r distances2)))
-            rooms
-        distances4 = fmap
-            (recursiveDistances (\r -> fromMaybe M.empty (M.lookup r distances3)))
-            rooms
-        distances5 = fmap
-            (recursiveDistances (\r -> fromMaybe M.empty (M.lookup r distances4)))
-            rooms
-        distances6 = fmap
-            (recursiveDistances (\r -> fromMaybe M.empty (M.lookup r distances5)))
-            rooms
-        distances7 = fmap
-            (recursiveDistances (\r -> fromMaybe M.empty (M.lookup r distances6)))
-            rooms
-        distances8 = fmap
-            (recursiveDistances (\r -> fromMaybe M.empty (M.lookup r distances7)))
-            rooms
-        distances9 = fmap
-            (recursiveDistances (\r -> fromMaybe M.empty (M.lookup r distances8)))
-            rooms
-    let finalDistances = distances9
+    let size = roomSize $ rooms M.! 'T'
+        distances = expandedDistances rooms $
+            SS $ SS $ SS $ SS $ SS $ SS $ SS $ SS $ SS SZ
         part1 = minimum $ do
-            (p, exits) <- M.toList $ finalDistances M.! 'T'
+            (p, exits) <- M.toList $ distances M.! 'T'
+            guard $ fst $ moveIdx size G.L p
             (d, q, _) <- exits
-            guard $ fst $ moveRecIdx size G.L p
-            guard $ fst $ moveRecIdx size G.R q
+            guard $ fst $ moveIdx size G.R q
             pure d
 
-    pure
-        ( pure part1
-        , pure "world"
-        )
+    pure (pure part1, pure "fin")
